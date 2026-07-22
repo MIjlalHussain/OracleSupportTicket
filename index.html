@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Oracle Support Portal</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        .card {
+            background: white;
+            border-radius: 16px;
+            padding: 2.5rem;
+            width: 90%;
+            max-width: 720px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+        h1 { margin: 0 0 0.25rem; font-size: 24px; }
+        p.sub { margin: 0 0 2rem; color: #6b7280; font-size: 14px; }
+        .options {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+        }
+        @media (max-width: 560px) {
+            .options { grid-template-columns: 1fr; }
+        }
+        a.option {
+            display: block;
+            text-decoration: none;
+            border: 2px solid #e5e7eb;
+            border-radius: 12px;
+            padding: 1.5rem;
+            transition: border-color 0.2s, transform 0.2s;
+            color: inherit;
+        }
+        a.option:hover {
+            border-color: #667eea;
+            transform: translateY(-2px);
+        }
+        .icon { font-size: 28px; margin-bottom: 0.5rem; }
+        .title { font-size: 16px; font-weight: 700; margin-bottom: 0.25rem; }
+        .desc { font-size: 13px; color: #6b7280; line-height: 1.4; }
+        .footer-link {
+            display: block;
+            text-align: center;
+            margin-top: 1.5rem;
+            font-size: 12px;
+            color: #9ca3af;
+            text-decoration: none;
+        }
+        .footer-link:hover { color: #667eea; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>🎟️ Oracle Support Portal</h1>
+        <p class="sub">Choose where you'd like to go.</p>
+        <div class="options">
+            <a class="option" href="user.html">
+                <div class="icon">👤</div>
+                <div class="title">Submit / View My Tickets</div>
+                <div class="desc">Sign in with your name and email to file a new ticket or check the status of your existing ones.</div>
+            </a>
+            <a class="option" href="support.html">
+                <div class="icon">🎧</div>
+                <div class="title">Support Team Sign In</div>
+                <div class="desc">Admin PIN required. Search, filter, respond to, and resolve every ticket.</div>
+            </a>
+        </div>
+        <a class="footer-link" href="tickets.html">View all-tickets status board →</a>
+    </div>
+</body>
+</html>

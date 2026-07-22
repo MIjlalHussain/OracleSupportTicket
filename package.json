@@ -1,0 +1,12 @@
+{
+  "name": "oracle-support-portal",
+  "version": "1.0.0",
+  "description": "Dynamic Oracle support ticket portal with persistent storage",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}

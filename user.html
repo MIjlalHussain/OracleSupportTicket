@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>My Tickets - Oracle Support</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+    <script src="shared.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: system-ui, -apple-system, sans-serif; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes slideInRight { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function UserPortal() {
+            const [currentUser, setCurrentUserState] = useState(null);
+            const [loginDraft, setLoginDraft] = useState({ fullName: '', email: '' });
+            const [loginError, setLoginError] = useState('');
+
+            const [tickets, setTickets] = useState([]);
+            const [selectedTicket, setSelectedTicket] = useState(null);
+            const [showCreateForm, setShowCreateForm] = useState(false);
+            const [formStep, setFormStep] = useState(1);
+            const [formError, setFormError] = useState('');
+            const [notifyBanner, setNotifyBanner] = useState('');
+            const [statusFilter, setStatusFilter] = useState('all');
+
+            const [ticketDraft, setTicketDraft] = useState({
+                fullName: '', department: '', email: '', contact: '',
+                category: '', module: '', subject: '', description: '', priority: 'Medium'
+            });
+
+            useEffect(() => {
+                async function hydrate() {
+                    const u = getCurrentUser();
+                    if (u) setCurrentUserState(u);
+                    setTickets(await loadTickets());
+                }
+                hydrate();
+            }, []);
+
+            useEffect(() => {
+                if (currentUser) {
+                    setTicketDraft(prev => ({ ...prev, fullName: currentUser.fullName, email: currentUser.email }));
+                }
+            }, [currentUser]);
+
+            const handleLogin = () => {
+                const name = loginDraft.fullName.trim();
+                const email = loginDraft.email.trim();
+                if (!name || !isValidEmail(email)) {
+                    setLoginError('Please enter your name and a valid email address.');
+                    return;
+                }
+                const user = { fullName: name, email };
+                setCurrentUser(user);
+                setCurrentUserState(user);
+                setLoginError('');
+            };
+
+            const handleSignOut = () => {
+                clearCurrentUser();
+                setCurrentUserState(null);
+                setSelectedTicket(null);
+                setShowCreateForm(false);
+                setLoginDraft({ fullName: '', email: '' });
+            };
+
+            const myTickets = tickets
+                .filter(t => currentUser && (t.email || '').toLowerCase() === currentUser.email.toLowerCase())
+                .filter(t => statusFilter === 'all' || t.status === statusFilter)
+                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+            const createTicket = async (formData) => {
+                const allTickets = await loadTickets();
+                const newTicket = {
+                    id: generateTicketNumber(),
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                    requesterName: formData.fullName,
+                    email: formData.email,
+                    department: formData.department,
+                    contact: formData.contact,
+                    category: formData.category,
+                    module: formData.module,
+                    subject: formData.subject,
+                    description: formData.description,
+                    priority: formData.priority,
+                    status: 'Open',
+                    unread: true,
+                    conversations: [{
+                        role: 'user',
+                        author: formData.fullName,
+                        message: formData.description,
+                        timestamp: new Date().toISOString()
+                    }]
+                };
+                const updated = [...allTickets, newTicket];
+                await saveTickets(updated);
+                setTickets(updated);
+
+                setShowCreateForm(false);
+                setFormStep(1);
+                setFormError('');
+                setTicketDraft({
+                    fullName: currentUser.fullName, department: '', email: currentUser.email,
+                    contact: '', category: '', module: '', subject: '', description: '', priority: 'Medium'
+                });
+
+                const notifyResult = sendTicketNotifications(newTicket);
+                setNotifyBanner(
+                    notifyResult === 'sent'
+                        ? `Ticket ${newTicket.id} submitted. Emailed ${IT_SUPPORT_EMAIL} and ${newTicket.email}.`
+                        : `Ticket ${newTicket.id} submitted. Opened an email to ${IT_SUPPORT_EMAIL} - send it to notify IT (EmailJS isn't configured yet).`
+                );
+                setTimeout(() => setNotifyBanner(''), 8000);
+            };
+
+            const addComment = async (ticketId, message) => {
+                const allTickets = await loadTickets();
+                const updated = allTickets.map(t => {
+                    if (t.id === ticketId) {
+                        return {
+                            ...t,
+                            updatedAt: new Date().toISOString(),
+                            conversations: [...t.conversations, {
+                                role: 'user',
+                                author: t.requesterName,
+                                message,
+                                timestamp: new Date().toISOString()
+                            }]
+                        };
+                    }
+                    return t;
+                });
+                await saveTickets(updated);
+                setTickets(updated);
+                setSelectedTicket(updated.find(t => t.id === ticketId));
+            };
+
+            const closeTicket = async (ticketId) => {
+                const allTickets = await loadTickets();
+                const updated = allTickets.map(t => t.id === ticketId ? { ...t, status: 'Closed', updatedAt: new Date().toISOString() } : t);
+                await saveTickets(updated);
+                setTickets(updated);
+                setSelectedTicket(updated.find(t => t.id === ticketId));
+            };
+
+            // ---------------- Sign-in gate ----------------
+            if (!currentUser) {
+                return (
+                    <div style={{
+                        height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+                    }}>
+                        <div style={{
+                            background: 'white', borderRadius: '16px', padding: '2.5rem', width: '90%', maxWidth: '400px',
+                            boxShadow: '0 20px 60px rgba(0,0,0,0.3)', animation: 'slideUp 0.3s ease'
+                        }}>
+                            <h1 style={{ margin: '0 0 0.25rem', fontSize: '22px' }}>👤 My Tickets</h1>
+                            <p style={{ margin: '0 0 1.5rem', color: '#6b7280', fontSize: '14px' }}>
+                                Sign in with your name and email to submit or view your tickets.
+                            </p>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                <input type="text" placeholder="Full Name" value={loginDraft.fullName}
+                                    onChange={(e) => setLoginDraft({ ...loginDraft, fullName: e.target.value })}
+                                    style={{ padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none' }} />
+                                <input type="email" placeholder="Email Address" value={loginDraft.email}
+                                    onChange={(e) => setLoginDraft({ ...loginDraft, email: e.target.value })}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') handleLogin(); }}
+                                    style={{ padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none' }} />
+                                {loginError && (
+                                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '10px 14px', borderRadius: '8px', fontSize: '13px' }}>
+                                        ⚠️ {loginError}
+                                    </div>
+                                )}
+                                <button onClick={handleLogin} style={{
+                                    padding: '12px', border: 'none', background: '#667eea', color: 'white',
+                                    borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: '600'
+                                }}>Continue</button>
+                                <a href="index.html" style={{ textAlign: 'center', fontSize: '12px', color: '#9ca3af', textDecoration: 'none' }}>← Back to portal home</a>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // ---------------- Ticket detail view ----------------
+            if (selectedTicket) {
+                const ticket = tickets.find(t => t.id === selectedTicket.id) || selectedTicket;
+                return <TicketDetailView
+                    ticket={ticket}
+                    onBack={() => setSelectedTicket(null)}
+                    onReply={addComment}
+                    onClose={closeTicket}
+                />;
+            }
+
+            const counts = {
+                all: myTickets.length,
+                Open: tickets.filter(t => currentUser && t.email.toLowerCase() === currentUser.email.toLowerCase() && t.status === 'Open').length,
+                'In Progress': tickets.filter(t => currentUser && t.email.toLowerCase() === currentUser.email.toLowerCase() && t.status === 'In Progress').length,
+                Closed: tickets.filter(t => currentUser && t.email.toLowerCase() === currentUser.email.toLowerCase() && t.status === 'Closed').length
+            };
+
+            // ---------------- Main list view ----------------
+            return (
+                <div style={{ minHeight: '100vh', background: '#f9fafb' }}>
+                    <div style={{
+                        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)', color: 'white',
+                        padding: '1.5rem 2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem'
+                    }}>
+                        <div>
+                            <h1 style={{ margin: '0 0 4px', fontSize: '20px' }}>👤 My Tickets</h1>
+                            <p style={{ margin: 0, fontSize: '13px', opacity: 0.9 }}>{currentUser.fullName} · {currentUser.email}</p>
+                        </div>
+                        <div style={{ display: 'flex', gap: '10px' }}>
+                            <a href="index.html" style={{
+                                padding: '10px 16px', background: 'rgba(255,255,255,0.15)', color: 'white',
+                                borderRadius: '8px', textDecoration: 'none', fontSize: '13px', fontWeight: '600'
+                            }}>Portal Home</a>
+                            <button onClick={handleSignOut} style={{
+                                padding: '10px 16px', background: 'rgba(255,255,255,0.15)', border: 'none', color: 'white',
+                                borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '600'
+                            }}>Sign Out</button>
+                        </div>
+                    </div>
+
+                    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '2rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                {['all', 'Open', 'In Progress', 'Closed'].map(s => (
+                                    <button key={s} onClick={() => setStatusFilter(s)} style={{
+                                        padding: '8px 14px', borderRadius: '20px', border: '1px solid #e5e7eb', cursor: 'pointer',
+                                        background: statusFilter === s ? '#667eea' : 'white',
+                                        color: statusFilter === s ? 'white' : '#374151',
+                                        fontSize: '13px', fontWeight: '600'
+                                    }}>
+                                        {s === 'all' ? 'All' : s} ({s === 'all' ? counts.all : counts[s]})
+                                    </button>
+                                ))}
+                            </div>
+                            <button onClick={() => { setFormError(''); setShowCreateForm(true); }} style={{
+                                padding: '10px 18px', background: '#667eea', color: 'white', border: 'none',
+                                borderRadius: '8px', cursor: 'pointer', fontWeight: '600', fontSize: '14px'
+                            }}>+ New Ticket</button>
+                        </div>
+
+                        {myTickets.length === 0 ? (
+                            <div style={{ textAlign: 'center', padding: '4rem 1rem', color: '#9ca3af' }}>
+                                <p style={{ fontSize: '15px' }}>No tickets yet.</p>
+                                <button onClick={() => { setFormError(''); setShowCreateForm(true); }} style={{
+                                    marginTop: '1rem', padding: '10px 18px', background: '#667eea', color: 'white',
+                                    border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '600'
+                                }}>Submit your first ticket</button>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {myTickets.map(t => {
+                                    const sc = statusColor(t.status);
+                                    const pc = priorityColor(t.priority);
+                                    return (
+                                        <div key={t.id} onClick={() => setSelectedTicket(t)} style={{
+                                            background: 'white', border: '1px solid #e5e7eb', borderRadius: '10px',
+                                            padding: '1rem 1.25rem', cursor: 'pointer', display: 'flex',
+                                            justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap'
+                                        }}>
+                                            <div style={{ minWidth: 0 }}>
+                                                <p style={{ margin: '0 0 4px', fontWeight: '700', fontSize: '14px' }}>{t.subject}</p>
+                                                <p style={{ margin: 0, fontSize: '12px', color: '#6b7280' }}>
+                                                    {t.id} · {t.category} · {new Date(t.createdAt).toLocaleDateString()}
+                                                </p>
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                                                <span style={{ background: pc.bg, color: pc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '600' }}>
+                                                    {t.priority}
+                                                </span>
+                                                <span style={{ background: sc.bg, color: sc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '600' }}>
+                                                    {t.status}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {showCreateForm && (
+                        <NewTicketForm
+                            data={ticketDraft}
+                            setData={setTicketDraft}
+                            currentUser={currentUser}
+                            formStep={formStep}
+                            setFormStep={setFormStep}
+                            formError={formError}
+                            setFormError={setFormError}
+                            onSubmit={createTicket}
+                            onClose={() => { setShowCreateForm(false); setFormStep(1); setFormError(''); }}
+                        />
+                    )}
+
+                    {notifyBanner && (
+                        <div style={{
+                            position: 'fixed', bottom: '1.5rem', right: '1.5rem', maxWidth: '360px',
+                            background: '#111827', color: 'white', padding: '14px 18px', borderRadius: '10px',
+                            fontSize: '13px', lineHeight: '1.5', boxShadow: '0 10px 30px rgba(0,0,0,0.3)', zIndex: 2000,
+                            animation: 'slideUp 0.3s ease'
+                        }}>
+                            ✉️ {notifyBanner}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        function NewTicketForm({ data, setData, currentUser, formStep, setFormStep, formError, setFormError, onSubmit, onClose }) {
+            const updateData = (field, value) => setData({ ...data, [field]: value });
+
+            const validateStep = (step) => {
+                if (step === 1) {
+                    if (!data.fullName.trim()) return 'Please enter your full name.';
+                    if (!data.email.trim() || !isValidEmail(data.email)) return 'Please enter a valid email address.';
+                    if (!data.department) return 'Please select a department.';
+                }
+                if (step === 2) {
+                    if (!data.category) return 'Please select a category.';
+                    if (!data.module) return 'Please select an Oracle module.';
+                }
+                if (step === 3) {
+                    if (!data.subject.trim()) return 'Please enter a subject.';
+                    if (!data.description.trim()) return 'Please enter a description.';
+                }
+                return '';
+            };
+
+            const handleNext = () => {
+                const err = validateStep(formStep);
+                if (err) { setFormError(err); return; }
+                setFormError('');
+                if (formStep < 3) setFormStep(formStep + 1);
+            };
+            const handlePrev = () => { setFormError(''); if (formStep > 1) setFormStep(formStep - 1); };
+            const handleSubmit = () => {
+                const err = validateStep(3) || validateStep(1) || validateStep(2);
+                if (err) { setFormError(err); return; }
+                setFormError('');
+                onSubmit(data);
+            };
+
+            const fieldStyle = { padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none' };
+
+            return (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, animation: 'fadeIn 0.3s ease'
+                }}>
+                    <div style={{
+                        background: 'white', borderRadius: '16px', width: '90%', maxWidth: '600px', maxHeight: '90vh',
+                        overflow: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)', animation: 'slideUp 0.3s ease', padding: '2rem'
+                    }}>
+                        <div style={{ marginBottom: '2rem' }}>
+                            <div style={{ display: 'flex', gap: '8px', marginBottom: '1rem' }}>
+                                {[1, 2, 3].map(step => (
+                                    <div key={step} style={{ flex: 1, height: '4px', background: step <= formStep ? '#3b82f6' : '#e5e7eb', borderRadius: '2px' }} />
+                                ))}
+                            </div>
+                            <h3 style={{ margin: '0 0 0.5rem', fontSize: '20px' }}>
+                                {formStep === 1 && 'Your Information'}
+                                {formStep === 2 && 'Ticket Details'}
+                                {formStep === 3 && 'Issue Description'}
+                            </h3>
+                            <p style={{ margin: 0, color: '#6b7280', fontSize: '14px' }}>Step {formStep} of 3</p>
+                        </div>
+
+                        <div style={{ marginBottom: '2rem' }}>
+                            {formStep === 1 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                    <input type="text" placeholder="Full Name" value={data.fullName} onChange={(e) => updateData('fullName', e.target.value)} style={fieldStyle} />
+                                    <select value={data.department} onChange={(e) => updateData('department', e.target.value)} style={fieldStyle}>
+                                        <option value="">Select Department</option>
+                                        <option>Finance</option><option>HR</option><option>Procurement</option><option>IT</option><option>Administration</option>
+                                    </select>
+                                    <input type="email" placeholder="Email Address" value={data.email} readOnly title="Tickets are filed under your signed-in email"
+                                        style={{ ...fieldStyle, background: '#f3f4f6', color: '#6b7280' }} />
+                                    <input type="tel" placeholder="Contact Number (Optional)" value={data.contact} onChange={(e) => updateData('contact', e.target.value)} style={fieldStyle} />
+                                </div>
+                            )}
+                            {formStep === 2 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                    <select value={data.category} onChange={(e) => updateData('category', e.target.value)} style={fieldStyle}>
+                                        <option value="">Select Category</option>
+                                        <option>Incident</option><option>Service Request</option><option>Access Request</option>
+                                        <option>Enhancement Request</option><option>Integration Issue</option>
+                                    </select>
+                                    <select value={data.module} onChange={(e) => updateData('module', e.target.value)} style={fieldStyle}>
+                                        <option value="">Select Oracle Module</option>
+                                        <option>General Ledger (GL)</option><option>Accounts Payable (AP)</option>
+                                        <option>Accounts Receivable (AR)</option><option>Procurement</option>
+                                        <option>Inventory</option><option>HCM</option>
+                                    </select>
+                                    <select value={data.priority} onChange={(e) => updateData('priority', e.target.value)} style={fieldStyle}>
+                                        <option>Critical</option><option>High</option><option>Medium</option><option>Low</option>
+                                    </select>
+                                </div>
+                            )}
+                            {formStep === 3 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                    <input type="text" placeholder="Issue Subject" value={data.subject} onChange={(e) => updateData('subject', e.target.value)} style={fieldStyle} />
+                                    <textarea placeholder="Detailed Description..." value={data.description} onChange={(e) => updateData('description', e.target.value)}
+                                        style={{ ...fieldStyle, minHeight: '150px', fontFamily: 'inherit', resize: 'vertical' }} />
+                                </div>
+                            )}
+                        </div>
+
+                        {formError && (
+                            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '10px 14px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>
+                                ⚠️ {formError}
+                            </div>
+                        )}
+                        <div style={{ display: 'flex', gap: '12px' }}>
+                            <button onClick={handlePrev} disabled={formStep === 1} style={{
+                                flex: 1, padding: '12px', border: '2px solid #e5e7eb',
+                                background: formStep === 1 ? '#f3f4f6' : 'white', color: formStep === 1 ? '#9ca3af' : '#333',
+                                borderRadius: '8px', cursor: formStep === 1 ? 'not-allowed' : 'pointer', fontSize: '14px', fontWeight: '600'
+                            }}>Previous</button>
+                            {formStep < 3 ? (
+                                <button onClick={handleNext} style={{ flex: 1, padding: '12px', border: 'none', background: '#3b82f6', color: 'white', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: '600' }}>Next</button>
+                            ) : (
+                                <button onClick={handleSubmit} style={{ flex: 1, padding: '12px', border: 'none', background: '#10b981', color: 'white', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: '600' }}>Submit Ticket</button>
+                            )}
+                            <button onClick={onClose} style={{ padding: '12px 20px', border: 'none', background: '#f3f4f6', color: '#666', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: '600' }}>Cancel</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function TicketDetailView({ ticket, onBack, onReply, onClose }) {
+            const [comment, setComment] = useState('');
+            const messagesEndRef = useRef(null);
+            const sc = statusColor(ticket.status);
+            const pc = priorityColor(ticket.priority);
+
+            useEffect(() => {
+                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, [ticket.conversations]);
+
+            return (
+                <div style={{ minHeight: '100vh', background: '#f9fafb', display: 'flex', flexDirection: 'column', animation: 'slideInRight 0.3s ease' }}>
+                    <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '1.5rem 2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: '1rem' }}>
+                        <div>
+                            <h2 style={{ margin: '0 0 0.5rem', fontSize: '22px' }}>{ticket.id}</h2>
+                            <p style={{ margin: 0, color: '#6b7280', fontSize: '15px' }}>{ticket.subject}</p>
+                        </div>
+                        <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: '24px', cursor: 'pointer', color: '#9ca3af' }}>✕</button>
+                    </div>
+
+                    <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '1.5rem 2rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1.5rem' }}>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>STATUS</p>
+                            <span style={{ background: sc.bg, color: sc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '13px', fontWeight: '600' }}>{ticket.status}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>PRIORITY</p>
+                            <span style={{ background: pc.bg, color: pc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '13px', fontWeight: '600' }}>{ticket.priority}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>CATEGORY</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{ticket.category}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>CREATED</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{new Date(ticket.createdAt).toLocaleDateString()}</span>
+                        </div>
+                    </div>
+
+                    <div style={{ flex: 1, overflow: 'auto', padding: '1.5rem 2rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        {ticket.conversations.map((msg, idx) => (
+                            <div key={idx} style={{
+                                background: msg.role === 'support' ? '#dbeafe' : '#f3f4f6', padding: '1rem', borderRadius: '12px',
+                                marginLeft: msg.role === 'support' ? '2rem' : '0', marginRight: msg.role === 'user' ? '2rem' : '0'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                                    <span style={{ fontWeight: '600', fontSize: '14px' }}>
+                                        {msg.author}
+                                        {msg.role === 'support' && <span style={{ marginLeft: '8px', background: '#0ea5e9', color: 'white', padding: '2px 8px', borderRadius: '4px', fontSize: '11px' }}>SUPPORT</span>}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: '#6b7280' }}>{new Date(msg.timestamp).toLocaleTimeString()}</span>
+                                </div>
+                                <p style={{ margin: '0.5rem 0 0', color: '#1f2937', fontSize: '14px', lineHeight: '1.6' }}>{msg.message}</p>
+                            </div>
+                        ))}
+                        <div ref={messagesEndRef} />
+                    </div>
+
+                    {ticket.status !== 'Closed' && (
+                        <div style={{ background: 'white', borderTop: '1px solid #e5e7eb', padding: '1.5rem 2rem', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                            <textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a reply..." style={{
+                                flex: 1, minWidth: '200px', padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px',
+                                fontSize: '14px', fontFamily: 'inherit', outline: 'none', resize: 'none', maxHeight: '120px'
+                            }} />
+                            <button onClick={() => { if (comment.trim()) { onReply(ticket.id, comment); setComment(''); } }} style={{
+                                padding: '12px 20px', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '600'
+                            }}>Send</button>
+                            {ticket.status === 'Resolved' && (
+                                <button onClick={() => onClose(ticket.id)} style={{ padding: '12px 20px', background: '#10b981', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '600' }}>
+                                    Close Ticket
+                                </button>
+                            )}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        ReactDOM.render(<UserPortal />, document.getElementById('root'));
+    </script>
+</body>
+</html>

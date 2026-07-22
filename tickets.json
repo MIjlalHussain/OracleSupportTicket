@@ -1,0 +1,38 @@
+[
+  {
+    "id": "TKT-1784705611640-ZHBYPMP1I",
+    "createdAt": "2026-07-22T07:33:31.640Z",
+    "updatedAt": "2026-07-22T07:44:07.693Z",
+    "requesterName": "Ijlal",
+    "email": "muijlal420@gmail.com",
+    "department": "HR",
+    "contact": "",
+    "category": "Service Request",
+    "module": "Accounts Receivable (AR)",
+    "subject": "asadad",
+    "description": "fadasda",
+    "priority": "High",
+    "status": "Open",
+    "unread": false,
+    "conversations": [
+      {
+        "role": "user",
+        "author": "Ijlal",
+        "message": "fadasda",
+        "timestamp": "2026-07-22T07:33:31.640Z"
+      },
+      {
+        "role": "support",
+        "author": "IT Support",
+        "message": "hello\n",
+        "timestamp": "2026-07-22T07:34:14.832Z"
+      },
+      {
+        "role": "user",
+        "author": "Ijlal",
+        "message": "w",
+        "timestamp": "2026-07-22T07:44:07.693Z"
+      }
+    ]
+  }
+]

@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Support Dashboard - Oracle Support</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+    <script src="shared.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: system-ui, -apple-system, sans-serif; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes slideInRight { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function SupportDashboard() {
+            const [unlocked, setUnlocked] = useState(false);
+            const [pinDraft, setPinDraft] = useState('');
+            const [pinError, setPinError] = useState('');
+
+            const [tickets, setTickets] = useState([]);
+            const [selectedTicket, setSelectedTicket] = useState(null);
+            const [searchTerm, setSearchTerm] = useState('');
+            const [sortBy, setSortBy] = useState('recent');
+            const [activeFilter, setActiveFilter] = useState('all');
+
+            useEffect(() => {
+                async function hydrate() {
+                    if (isSupportUnlocked()) setUnlocked(true);
+                    setTickets(await loadTickets());
+                }
+                hydrate();
+            }, []);
+
+            const handlePinSubmit = () => {
+                if (pinDraft === SUPPORT_ADMIN_PIN) {
+                    unlockSupport();
+                    setUnlocked(true);
+                    setPinError('');
+                } else {
+                    setPinError('Incorrect PIN. Contact IT if you need Support access.');
+                }
+            };
+
+            const handleLockOut = () => {
+                lockSupport();
+                setUnlocked(false);
+                setSelectedTicket(null);
+                setPinDraft('');
+            };
+
+            const updateTicketStatus = async (ticketId, newStatus) => {
+                const allTickets = await loadTickets();
+                const updated = allTickets.map(t => t.id === ticketId ? { ...t, status: newStatus, updatedAt: new Date().toISOString() } : t);
+                await saveTickets(updated);
+                setTickets(updated);
+                setSelectedTicket(updated.find(t => t.id === ticketId));
+            };
+
+            const addComment = async (ticketId, message) => {
+                const allTickets = await loadTickets();
+                const updated = allTickets.map(t => {
+                    if (t.id === ticketId) {
+                        return {
+                            ...t,
+                            updatedAt: new Date().toISOString(),
+                            unread: false,
+                            conversations: [...t.conversations, {
+                                role: 'support',
+                                author: 'IT Support',
+                                message,
+                                timestamp: new Date().toISOString()
+                            }]
+                        };
+                    }
+                    return t;
+                });
+                await saveTickets(updated);
+                setTickets(updated);
+                setSelectedTicket(updated.find(t => t.id === ticketId));
+            };
+
+            let filtered = [...tickets];
+            if (activeFilter !== 'all') {
+                filtered = filtered.filter(t => t.priority.toLowerCase() === activeFilter.toLowerCase() || t.status.toLowerCase() === activeFilter.toLowerCase());
+            }
+            if (searchTerm.trim()) {
+                const q = searchTerm.toLowerCase();
+                filtered = filtered.filter(t =>
+                    t.subject.toLowerCase().includes(q) ||
+                    t.id.toLowerCase().includes(q) ||
+                    (t.requesterName || '').toLowerCase().includes(q) ||
+                    (t.email || '').toLowerCase().includes(q)
+                );
+            }
+            if (sortBy === 'recent') {
+                filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            } else if (sortBy === 'priority') {
+                const order = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+                filtered.sort((a, b) => order[a.priority] - order[b.priority]);
+            }
+
+            const stats = {
+                total: tickets.length,
+                open: tickets.filter(t => t.status === 'Open').length,
+                inProgress: tickets.filter(t => t.status === 'In Progress').length,
+                critical: tickets.filter(t => t.priority === 'Critical' && t.status !== 'Closed').length,
+                closed: tickets.filter(t => t.status === 'Closed').length
+            };
+
+            // ---------------- PIN gate ----------------
+            if (!unlocked) {
+                return (
+                    <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)' }}>
+                        <div style={{ background: 'white', borderRadius: '16px', padding: '2.5rem', width: '90%', maxWidth: '380px', boxShadow: '0 20px 60px rgba(0,0,0,0.3)', animation: 'slideUp 0.3s ease' }}>
+                            <h1 style={{ margin: '0 0 0.25rem', fontSize: '22px' }}>🔒 Support Access</h1>
+                            <p style={{ margin: '0 0 1.5rem', color: '#6b7280', fontSize: '14px' }}>Enter the admin PIN to view and manage every ticket.</p>
+                            <input type="password" placeholder="Admin PIN" value={pinDraft} autoFocus
+                                onChange={(e) => setPinDraft(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Enter') handlePinSubmit(); }}
+                                style={{ width: '100%', padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none', marginBottom: '1rem', boxSizing: 'border-box' }} />
+                            {pinError && (
+                                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '10px 14px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>
+                                    ⚠️ {pinError}
+                                </div>
+                            )}
+                            <button onClick={handlePinSubmit} style={{ width: '100%', padding: '12px', border: 'none', background: '#667eea', color: 'white', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: '600', marginBottom: '0.75rem' }}>Unlock</button>
+                            <a href="index.html" style={{ display: 'block', textAlign: 'center', fontSize: '12px', color: '#9ca3af', textDecoration: 'none' }}>← Back to portal home</a>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div style={{ display: 'flex', height: '100vh', background: '#f9fafb', overflow: 'hidden' }}>
+                    {/* Sidebar */}
+                    <div style={{
+                        width: '280px', background: 'linear-gradient(180deg, #667eea 0%, #764ba2 100%)', color: 'white',
+                        padding: '2rem 1.25rem', display: 'flex', flexDirection: 'column', flexShrink: 0
+                    }}>
+                        <div style={{ marginBottom: '1.5rem' }}>
+                            <h1 style={{ margin: '0 0 0.5rem', fontSize: '22px', fontWeight: '700' }}>🎧 Support</h1>
+                            <p style={{ margin: 0, opacity: 0.9, fontSize: '12px' }}>Ticket Management</p>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', marginBottom: '2rem' }}>
+                            <a href="index.html" style={{ flex: 1, textAlign: 'center', padding: '8px', background: 'rgba(255,255,255,0.15)', color: 'white', borderRadius: '6px', textDecoration: 'none', fontSize: '12px', fontWeight: '600' }}>Home</a>
+                            <a href="tickets.html" style={{ flex: 1, textAlign: 'center', padding: '8px', background: 'rgba(255,255,255,0.15)', color: 'white', borderRadius: '6px', textDecoration: 'none', fontSize: '12px', fontWeight: '600' }}>Status Board</a>
+                            <button onClick={handleLockOut} style={{ flex: 1, padding: '8px', background: 'rgba(255,255,255,0.15)', border: 'none', color: 'white', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}>Lock</button>
+                        </div>
+
+                        <div style={{ marginBottom: '2rem' }}>
+                            <p style={{ margin: '0 0 1rem', fontSize: '12px', fontWeight: '600', opacity: 0.9 }}>STATS</p>
+                            <div style={{ marginBottom: '12px' }}>
+                                <p style={{ margin: '0 0 4px', opacity: 0.9, fontSize: '13px' }}>Total Tickets</p>
+                                <p style={{ margin: 0, fontSize: '24px', fontWeight: '700' }}>{stats.total}</p>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
+                                <div style={{ background: 'rgba(255,255,255,0.1)', padding: '8px', borderRadius: '6px' }}>
+                                    <p style={{ margin: 0, opacity: 0.8 }}>Critical</p>
+                                    <p style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#fca5a5' }}>{stats.critical}</p>
+                                </div>
+                                <div style={{ background: 'rgba(255,255,255,0.1)', padding: '8px', borderRadius: '6px' }}>
+                                    <p style={{ margin: 0, opacity: 0.8 }}>Open</p>
+                                    <p style={{ margin: 0, fontSize: '18px', fontWeight: '600' }}>{stats.open}</p>
+                                </div>
+                                <div style={{ background: 'rgba(255,255,255,0.1)', padding: '8px', borderRadius: '6px' }}>
+                                    <p style={{ margin: 0, opacity: 0.8 }}>In Progress</p>
+                                    <p style={{ margin: 0, fontSize: '18px', fontWeight: '600' }}>{stats.inProgress}</p>
+                                </div>
+                                <div style={{ background: 'rgba(255,255,255,0.1)', padding: '8px', borderRadius: '6px' }}>
+                                    <p style={{ margin: 0, opacity: 0.8 }}>Closed</p>
+                                    <p style={{ margin: 0, fontSize: '18px', fontWeight: '600' }}>{stats.closed}</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style={{ marginBottom: '2rem' }}>
+                            <p style={{ margin: '0 0 1rem', fontSize: '12px', fontWeight: '600', opacity: 0.9 }}>FILTERS</p>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {['all', 'Critical', 'High', 'Medium', 'Low', 'Open', 'In Progress', 'Closed'].map(f => (
+                                    <button key={f} onClick={() => setActiveFilter(f)} style={{
+                                        textAlign: 'left', padding: '8px 12px', background: activeFilter === f ? 'rgba(255,255,255,0.25)' : 'transparent',
+                                        border: 'none', color: 'white', borderRadius: '6px', cursor: 'pointer', fontSize: '13px'
+                                    }}>
+                                        {f === 'all' ? 'All Tickets' : f}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div style={{ marginTop: 'auto', fontSize: '11px', opacity: 0.7 }}>
+                            <p style={{ margin: 0 }}>© 2026 Oracle Support</p>
+                        </div>
+                    </div>
+
+                    {/* Main content */}
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                        {selectedTicket ? (
+                            <SupportTicketDetail
+                                ticket={tickets.find(t => t.id === selectedTicket.id) || selectedTicket}
+                                onBack={() => setSelectedTicket(null)}
+                                onStatusChange={updateTicketStatus}
+                                onReply={addComment}
+                            />
+                        ) : (
+                            <>
+                                <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '1.5rem', display: 'flex', gap: '12px' }}>
+                                    <input type="text" placeholder="Search by ticket ID, subject, name, or email..." value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        style={{ flex: 1, padding: '10px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none' }} />
+                                    <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}
+                                        style={{ padding: '10px 16px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px', outline: 'none', cursor: 'pointer' }}>
+                                        <option value="recent">Recent</option>
+                                        <option value="priority">Priority</option>
+                                    </select>
+                                </div>
+
+                                <div style={{ flex: 1, overflow: 'auto', padding: '1.5rem' }}>
+                                    {filtered.length === 0 ? (
+                                        <div style={{ textAlign: 'center', padding: '3rem', color: '#6b7280' }}>
+                                            <p style={{ fontSize: '16px', margin: 0 }}>No tickets found</p>
+                                        </div>
+                                    ) : (
+                                        <div style={{ display: 'grid', gap: '12px' }}>
+                                            {filtered.map(ticket => {
+                                                const sc = statusColor(ticket.status);
+                                                const pc = priorityColor(ticket.priority);
+                                                return (
+                                                    <div key={ticket.id} onClick={() => setSelectedTicket(ticket)} style={{
+                                                        background: 'white', border: '1px solid #e5e7eb', borderLeft: `4px solid ${sc.color}`,
+                                                        borderRadius: '12px', padding: '1.25rem 1.5rem', cursor: 'pointer'
+                                                    }}>
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: '1rem', flexWrap: 'wrap' }}>
+                                                            <div style={{ flex: 1, minWidth: '200px' }}>
+                                                                <h3 style={{ margin: '0 0 4px', fontSize: '15px', fontWeight: '700' }}>{ticket.id}</h3>
+                                                                <p style={{ margin: '0 0 6px', color: '#6b7280', fontSize: '14px' }}>{ticket.subject}</p>
+                                                                <p style={{ margin: 0, color: '#9ca3af', fontSize: '12px' }}>
+                                                                    {ticket.requesterName} · {ticket.email} · {new Date(ticket.createdAt).toLocaleDateString()}
+                                                                </p>
+                                                            </div>
+                                                            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                                                                <span style={{ background: pc.bg, color: pc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '600' }}>{ticket.priority}</span>
+                                                                <span style={{ background: sc.bg, color: sc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '600' }}>{ticket.status}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        function SupportTicketDetail({ ticket, onBack, onStatusChange, onReply }) {
+            const [comment, setComment] = useState('');
+            const [status, setStatus] = useState(ticket.status);
+            const messagesEndRef = useRef(null);
+            const pc = priorityColor(ticket.priority);
+
+            useEffect(() => { setStatus(ticket.status); }, [ticket.status]);
+            useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [ticket.conversations]);
+
+            return (
+                <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f9fafb', animation: 'slideInRight 0.3s ease' }}>
+                    <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: '1rem' }}>
+                        <div>
+                            <h2 style={{ margin: '0 0 0.5rem', fontSize: '22px' }}>{ticket.id}</h2>
+                            <p style={{ margin: 0, color: '#6b7280', fontSize: '15px' }}>{ticket.subject}</p>
+                        </div>
+                        <button onClick={onBack} style={{ background: 'none', border: 'none', fontSize: '24px', cursor: 'pointer', color: '#9ca3af' }}>✕</button>
+                    </div>
+
+                    <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb', padding: '1.5rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1.5rem' }}>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>STATUS</p>
+                            <select value={status} onChange={(e) => { setStatus(e.target.value); onStatusChange(ticket.id, e.target.value); }} style={{
+                                padding: '6px 12px', border: '1px solid #e5e7eb', borderRadius: '6px', fontSize: '14px', fontWeight: '600', cursor: 'pointer'
+                            }}>
+                                <option>Open</option><option>In Progress</option><option>Resolved</option><option>Closed</option>
+                            </select>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>PRIORITY</p>
+                            <span style={{ background: pc.bg, color: pc.color, padding: '4px 10px', borderRadius: '12px', fontSize: '13px', fontWeight: '600' }}>{ticket.priority}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>NAME</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{ticket.requesterName}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>EMAIL</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{ticket.email}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>DEPARTMENT</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{ticket.department}</span>
+                        </div>
+                        <div>
+                            <p style={{ margin: '0 0 0.5rem', color: '#6b7280', fontSize: '12px', fontWeight: '600' }}>MODULE</p>
+                            <span style={{ fontWeight: '600', fontSize: '13px' }}>{ticket.module}</span>
+                        </div>
+                    </div>
+
+                    <div style={{ flex: 1, overflow: 'auto', padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        {ticket.conversations.map((msg, idx) => (
+                            <div key={idx} style={{
+                                background: msg.role === 'support' ? '#dbeafe' : '#f3f4f6', padding: '1rem', borderRadius: '12px',
+                                marginLeft: msg.role === 'support' ? '2rem' : '0', marginRight: msg.role === 'user' ? '2rem' : '0'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                                    <span style={{ fontWeight: '600', fontSize: '14px' }}>
+                                        {msg.author}
+                                        {msg.role === 'support' && <span style={{ marginLeft: '8px', background: '#0ea5e9', color: 'white', padding: '2px 8px', borderRadius: '4px', fontSize: '11px' }}>SUPPORT</span>}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: '#6b7280' }}>{new Date(msg.timestamp).toLocaleTimeString()}</span>
+                                </div>
+                                <p style={{ margin: '0.5rem 0 0', color: '#1f2937', fontSize: '14px', lineHeight: '1.6' }}>{msg.message}</p>
+                            </div>
+                        ))}
+                        <div ref={messagesEndRef} />
+                    </div>
+
+                    {ticket.status !== 'Closed' && (
+                        <div style={{ background: 'white', borderTop: '1px solid #e5e7eb', padding: '1.5rem', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                            <textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add support response..." style={{
+                                flex: 1, minWidth: '200px', padding: '12px 16px', border: '2px solid #e5e7eb', borderRadius: '8px',
+                                fontSize: '14px', fontFamily: 'inherit', outline: 'none', resize: 'none', maxHeight: '120px'
+                            }} />
+                            <button onClick={() => { if (comment.trim()) { onReply(ticket.id, comment); setComment(''); } }} style={{
+                                padding: '12px 20px', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '600'
+                            }}>Send</button>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        ReactDOM.render(<SupportDashboard />, document.getElementById('root'));
+    </script>
+</body>
+</html>
